@@ -1,0 +1,6 @@
+{
+  "name": "Skyhop Cube — 3D Sky Platformer",
+  "description": "A vibrant low-poly 3D sky obstacle course platformer built with Three.js and Web Audio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
