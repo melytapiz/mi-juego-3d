@@ -1,0 +1,220 @@
+{
+  "entities": {
+    "UserSave": {
+      "title": "UserSave",
+      "description": "Private authenticated player profile, wallet, cosmetic unlocks, upgrades, and level progression saved in Firestore.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Authentication user UID matching document ID."
+        },
+        "playerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 18,
+          "description": "Player display name shown in profile and leaderboard."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Private verified user email address (PII, owner-only)."
+        },
+        "authProvider": {
+          "type": "string",
+          "enum": ["google"],
+          "maxLength": 32,
+          "description": "Authentication provider identifier."
+        },
+        "lang": {
+          "type": "string",
+          "enum": ["en", "es"],
+          "maxLength": 4,
+          "description": "UI language preference."
+        },
+        "voiceEnabled": {
+          "type": "boolean",
+          "description": "Whether story voiceovers are enabled."
+        },
+        "wallet": {
+          "type": "integer",
+          "description": "Current in-game gold coin balance."
+        },
+        "tickets": {
+          "type": "integer",
+          "description": "Current reward ticket balance."
+        },
+        "unlockedLevel": {
+          "type": "integer",
+          "description": "Highest unlocked level index (0-99)."
+        },
+        "invitedCount": {
+          "type": "integer",
+          "description": "Number of invited friends."
+        },
+        "shareBonusClaimed": {
+          "type": "boolean",
+          "description": "Whether the one-time referral share bonus was claimed."
+        },
+        "lastLeaderboardRank": {
+          "type": "integer",
+          "description": "Last recorded leaderboard rank."
+        },
+        "dailyAds": {
+          "type": "object",
+          "description": "Daily ad watch date key and count."
+        },
+        "unlocked": {
+          "type": "object",
+          "description": "Unlocked cosmetic item IDs partitioned by category."
+        },
+        "equipped": {
+          "type": "object",
+          "description": "Currently equipped character appearance and gender."
+        },
+        "upgrades": {
+          "type": "object",
+          "description": "Character skill upgrade tiers."
+        },
+        "stats": {
+          "type": "object",
+          "description": "Aggregate lifetime gameplay statistics."
+        },
+        "completedLevels": {
+          "type": "object",
+          "description": "Per-level best stars, time, and perfect coin records keyed by level index."
+        },
+        "claimedAchievements": {
+          "type": "array",
+          "description": "IDs of claimed achievement rewards."
+        },
+        "claimedPerfectionMilestones": {
+          "type": "array",
+          "description": "IDs of claimed perfection star milestones."
+        },
+        "claimedRealmRecords": {
+          "type": "array",
+          "description": "IDs of claimed realm speedrun records."
+        },
+        "redeemedHistory": {
+          "type": "array",
+          "description": "History of redeemed ticket reward tiers."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when user save was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last save update."
+        }
+      },
+      "required": [
+        "uid",
+        "playerName",
+        "email",
+        "authProvider",
+        "lang",
+        "voiceEnabled",
+        "wallet",
+        "tickets",
+        "unlockedLevel",
+        "invitedCount",
+        "shareBonusClaimed",
+        "lastLeaderboardRank",
+        "dailyAds",
+        "unlocked",
+        "equipped",
+        "upgrades",
+        "stats",
+        "completedLevels",
+        "claimedAchievements",
+        "claimedPerfectionMilestones",
+        "claimedRealmRecords",
+        "redeemedHistory",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public competitive leaderboard summary without PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID matching document ID."
+        },
+        "playerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 18,
+          "description": "Public display nickname."
+        },
+        "realmIdx": {
+          "type": "integer",
+          "description": "Current biome index (0-6)."
+        },
+        "level": {
+          "type": "integer",
+          "description": "Highest reached level (1-100)."
+        },
+        "perfectStars": {
+          "type": "integer",
+          "description": "Total perfect coin stars earned (0-100)."
+        },
+        "bestTime": {
+          "type": "number",
+          "description": "Sum of best completion times in seconds."
+        },
+        "score": {
+          "type": "integer",
+          "description": "Computed leaderboard score."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when leaderboard entry was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when leaderboard entry was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "playerName",
+        "realmIdx",
+        "level",
+        "perfectStars",
+        "bestTime",
+        "score",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserSave"
+      },
+      "description": "Owner-only private user account profile, wallet, and cloud save progress."
+    },
+    "/leaderboard/{userId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Publicly readable competitive leaderboard entries stripped of private PII."
+    }
+  }
+}

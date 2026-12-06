@@ -33,7 +33,10 @@
           "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
           "three/addons/loaders/GLTFLoader.js": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/loaders/GLTFLoader.js",
           "three/addons/loaders/DRACOLoader.js": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/loaders/DRACOLoader.js",
-          "three/addons/utils/SkeletonUtils.js": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/utils/SkeletonUtils.js"
+          "three/addons/utils/SkeletonUtils.js": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/utils/SkeletonUtils.js",
+          "firebase/app": "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js",
+          "firebase/auth": "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js",
+          "firebase/firestore": "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js"
         }
       }
     </script>
@@ -3135,6 +3138,80 @@
       import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
       import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
       import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+      import { initializeApp } from 'firebase/app';
+      import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from 'firebase/auth';
+      import {
+        getFirestore,
+        doc,
+        getDoc,
+        getDocFromServer,
+        setDoc,
+        updateDoc,
+        collection,
+        query,
+        where,
+        orderBy,
+        limit,
+        onSnapshot,
+        serverTimestamp,
+      } from 'firebase/firestore';
+
+      const FIREBASE_APPLET_CONFIG = {
+        projectId: 'vertical-goal-gdrm3',
+        appId: '1:910462522884:web:606de3b2ecabe27ee8c751',
+        apiKey: 'AIzaSyCysb71npwf2l4ecuI5vKd_mL9GHd6nB8g',
+        authDomain: 'vertical-goal-gdrm3.firebaseapp.com',
+        firestoreDatabaseId: 'ai-studio-islanddashskypla-edaf3919-2bd4-479e-b6b2-5ade5bc1f4fd',
+        storageBucket: 'vertical-goal-gdrm3.firebasestorage.app',
+        messagingSenderId: '910462522884',
+      };
+
+      const fbApp = initializeApp(FIREBASE_APPLET_CONFIG);
+      const fbDb = getFirestore(fbApp, FIREBASE_APPLET_CONFIG.firestoreDatabaseId);
+      const fbAuth = getAuth(fbApp);
+      const fbGoogleProvider = new GoogleAuthProvider();
+
+      const OperationType = {
+        CREATE: 'create',
+        UPDATE: 'update',
+        DELETE: 'delete',
+        LIST: 'list',
+        GET: 'get',
+        WRITE: 'write',
+      };
+
+      function handleFirestoreError(error, operationType, path) {
+        const errInfo = {
+          error: error instanceof Error ? error.message : String(error),
+          authInfo: {
+            userId: fbAuth.currentUser?.uid,
+            email: fbAuth.currentUser?.email,
+            emailVerified: fbAuth.currentUser?.emailVerified,
+            isAnonymous: fbAuth.currentUser?.isAnonymous,
+            tenantId: fbAuth.currentUser?.tenantId,
+            providerInfo:
+              fbAuth.currentUser?.providerData?.map((provider) => ({
+                providerId: provider.providerId,
+                email: provider.email,
+              })) || [],
+          },
+          operationType,
+          path,
+        };
+        console.error('Firestore Error: ', JSON.stringify(errInfo));
+        throw new Error(JSON.stringify(errInfo));
+      }
+
+      async function testConnection() {
+        try {
+          await getDocFromServer(doc(fbDb, 'test', 'connection'));
+        } catch (error) {
+          if (error instanceof Error && error.message.includes('the client is offline')) {
+            console.error('Please check your Firebase configuration.');
+          }
+        }
+      }
+      testConnection();
 
       // =========================================================================
       // 1. RENDERER, SOFTWARE-WEBGL GUARD & SAVE STATE (SHOP, UPGRADES, ACHIEVEMENTS)
@@ -3626,6 +3703,13 @@
         } catch {}
       }
 
+      let fbCurrentUser = null;
+      let fbAuthReady = false;
+      let cloudLeaderboardEntries = [];
+      let unsubLeaderboard = null;
+      let cloudSyncTimer = null;
+      let lastCloudHash = '';
+
       function getSortedLeaderboardEntries() {
         const currentSnap = computePlayerStatsSnapshot(saveData);
         let localProfiles = [];
@@ -3636,9 +3720,25 @@
         } catch {}
 
         const combined = [];
+        const seenIds = new Set([currentSnap.id]);
         combined.push({ ...currentSnap, isCurrentPlayer: true });
+        for (const c of cloudLeaderboardEntries) {
+          if (!c || !c.uid || seenIds.has(c.uid)) continue;
+          seenIds.add(c.uid);
+          combined.push({
+            id: c.uid,
+            name: String(c.playerName || 'Explorer'),
+            realmIdx: Math.min(6, Math.max(0, Number(c.realmIdx) || 0)),
+            level: Math.max(1, Number(c.level) || 1),
+            perfectStars: Math.max(0, Number(c.perfectStars) || 0),
+            bestTime: Number(c.bestTime) || 0,
+            score: Math.max(0, Number(c.score) || 0),
+            isCurrentPlayer: false,
+          });
+        }
         for (const p of localProfiles) {
-          if (!p || !p.id || p.id === currentSnap.id) continue;
+          if (!p || !p.id || seenIds.has(p.id)) continue;
+          seenIds.add(p.id);
           combined.push({
             id: p.id,
             name: String(p.name || 'Explorer'),
@@ -3710,7 +3810,259 @@
         return [{ id: saveData.profileId || 'player_main', name: saveData.playerName || 'Explorer', data: saveData }];
       }
 
-      function saveUserData() {
+      function sanitizeSaveForFirestore(s, user) {
+        const cleanName = String(s.playerName || user?.displayName || 'Explorer').trim().slice(0, 18) || 'Explorer';
+        const cleanEmail = String(s.email || user?.email || '').trim().slice(0, 160);
+        const completedEntries = Object.entries(s.completedLevels || {}).slice(0, 100);
+        return {
+          playerName: cleanName,
+          email: cleanEmail,
+          authProvider: 'google',
+          lang: s.lang === 'es' ? 'es' : 'en',
+          voiceEnabled: s.voiceEnabled !== false,
+          wallet: Math.min(100000000, Math.max(0, Math.floor(Number(s.wallet) || 0))),
+          tickets: Math.min(100000000, Math.max(0, Math.floor(Number(s.tickets) || 0))),
+          unlockedLevel: Math.min(99, Math.max(0, Math.floor(Number(s.unlockedLevel) || 0))),
+          invitedCount: Math.min(100000, Math.max(0, Math.floor(Number(s.invitedCount) || 0))),
+          shareBonusClaimed: Boolean(s.shareBonusClaimed),
+          lastLeaderboardRank: Math.min(100000, Math.max(1, Math.floor(Number(s.lastLeaderboardRank) || 15))),
+          dailyAds: {
+            date: String(s.dailyAds?.date || getTodayDateKey()).slice(0, 16),
+            count: Math.min(20, Math.max(0, Math.floor(Number(s.dailyAds?.count) || 0))),
+          },
+          unlocked: {
+            outfit: (Array.isArray(s.unlocked?.outfit) ? s.unlocked.outfit : ['casual_orig', 'school_orig']).slice(0, 64).map((x) => String(x).slice(0, 48)),
+            headgear: (Array.isArray(s.unlocked?.headgear) ? s.unlocked.headgear : ['none']).slice(0, 32).map((x) => String(x).slice(0, 48)),
+            back: (Array.isArray(s.unlocked?.back) ? s.unlocked.back : ['none']).slice(0, 32).map((x) => String(x).slice(0, 48)),
+            color: (Array.isArray(s.unlocked?.color) ? s.unlocked.color : ['#1dd3b0']).slice(0, 32).map((x) => String(x).slice(0, 24)),
+          },
+          equipped: {
+            gender: s.equipped?.gender === 'female' ? 'female' : 'male',
+            outfit: String(s.equipped?.outfit || 'casual_orig').slice(0, 48),
+            maleOutfit: String(s.equipped?.maleOutfit || 'casual_orig').slice(0, 48),
+            femaleOutfit: String(s.equipped?.femaleOutfit || 'school_orig').slice(0, 48),
+            headgear: String(s.equipped?.headgear || 'none').slice(0, 48),
+            back: String(s.equipped?.back || 'none').slice(0, 48),
+            color: String(s.equipped?.color || '#1dd3b0').slice(0, 24),
+          },
+          upgrades: {
+            speed: Math.min(20, Math.max(1, Math.floor(Number(s.upgrades?.speed) || 1))),
+            jump: Math.min(20, Math.max(1, Math.floor(Number(s.upgrades?.jump) || 1))),
+            spin: Math.min(20, Math.max(1, Math.floor(Number(s.upgrades?.spin) || 1))),
+            magnet: Math.min(20, Math.max(1, Math.floor(Number(s.upgrades?.magnet) || 1))),
+            extraHeart: Math.min(20, Math.max(1, Math.floor(Number(s.upgrades?.extraHeart) || 1))),
+            shield: Math.min(20, Math.max(1, Math.floor(Number(s.upgrades?.shield) || 1))),
+            crateBonus: Math.min(20, Math.max(1, Math.floor(Number(s.upgrades?.crateBonus) || 1))),
+          },
+          stats: {
+            cratesSmashed: Math.min(10000000, Math.max(0, Math.floor(Number(s.stats?.cratesSmashed) || 0))),
+            chestsFound: Math.min(10000000, Math.max(0, Math.floor(Number(s.stats?.chestsFound) || 0))),
+            lifetimeCoins: Math.min(1000000000, Math.max(0, Math.floor(Number(s.stats?.lifetimeCoins) || 0))),
+            tntSurvived: Math.min(10000000, Math.max(0, Math.floor(Number(s.stats?.tntSurvived) || 0))),
+            levelsCleared: (Array.isArray(s.stats?.levelsCleared) ? s.stats.levelsCleared : []).slice(0, 100).map((n) => Math.floor(Number(n) || 0)),
+            champion: Boolean(s.stats?.champion),
+          },
+          completedLevels: Object.fromEntries(completedEntries),
+          claimedAchievements: (Array.isArray(s.claimedAchievements) ? s.claimedAchievements : []).slice(0, 64).map((x) => String(x).slice(0, 64)),
+          claimedPerfectionMilestones: (Array.isArray(s.claimedPerfectionMilestones) ? s.claimedPerfectionMilestones : []).slice(0, 32).map((n) => Math.floor(Number(n) || 0)),
+          claimedRealmRecords: (Array.isArray(s.claimedRealmRecords) ? s.claimedRealmRecords : []).slice(0, 16).map((n) => Math.floor(Number(n) || 0)),
+          redeemedHistory: (Array.isArray(s.redeemedHistory) ? s.redeemedHistory : []).slice(-50).map((r) => ({
+            tierId: String(r?.tierId || '').slice(0, 48),
+            name: String(r?.name || '').slice(0, 80),
+            tickets: Math.max(0, Math.floor(Number(r?.tickets) || 0)),
+            email: String(r?.email || '').slice(0, 160),
+            ts: Math.max(0, Math.floor(Number(r?.ts) || 0)),
+          })),
+        };
+      }
+
+      async function syncCloudSaveNow() {
+        const user = fbAuth.currentUser;
+        if (!user || !user.uid || !user.emailVerified || saveData.authProvider !== 'google') return;
+        const uid = user.uid;
+        const userPayload = sanitizeSaveForFirestore(saveData, user);
+        const snap = computePlayerStatsSnapshot(saveData);
+        const lbPayload = {
+          playerName: userPayload.playerName,
+          realmIdx: Math.min(6, Math.max(0, Math.floor(Number(snap.realmIdx) || 0))),
+          level: Math.min(100, Math.max(1, Math.floor(Number(snap.level) || 1))),
+          perfectStars: Math.min(100, Math.max(0, Math.floor(Number(snap.perfectStars) || 0))),
+          bestTime: Math.min(360000, Math.max(0, Number(snap.bestTime) || 0)),
+          score: Math.min(100000000, Math.max(0, Math.floor(Number(snap.score) || 0))),
+        };
+        const hash = JSON.stringify({ userPayload, lbPayload });
+        if (hash === lastCloudHash) return;
+
+        const userPath = `users/${uid}`;
+        const userRef = doc(fbDb, 'users', uid);
+        try {
+          const existingSnap = await getDoc(userRef);
+          if (existingSnap.exists()) {
+            await updateDoc(userRef, { ...userPayload, updatedAt: serverTimestamp() });
+          } else {
+            await setDoc(userRef, { uid, ...userPayload, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+          }
+        } catch (error) {
+          handleFirestoreError(error, OperationType.WRITE, userPath);
+        }
+
+        const lbPath = `leaderboard/${uid}`;
+        const lbRef = doc(fbDb, 'leaderboard', uid);
+        try {
+          const existingLb = await getDoc(lbRef);
+          if (existingLb.exists()) {
+            await updateDoc(lbRef, { ...lbPayload, updatedAt: serverTimestamp() });
+          } else {
+            await setDoc(lbRef, { uid, ...lbPayload, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+          }
+          lastCloudHash = hash;
+        } catch (error) {
+          handleFirestoreError(error, OperationType.WRITE, lbPath);
+        }
+      }
+
+      function scheduleCloudSync() {
+        if (!fbAuth.currentUser || !fbAuth.currentUser.emailVerified || saveData.authProvider !== 'google') return;
+        if (cloudSyncTimer) clearTimeout(cloudSyncTimer);
+        cloudSyncTimer = setTimeout(() => {
+          cloudSyncTimer = null;
+          void syncCloudSaveNow().catch((err) => {
+            console.warn('[Cloud sync deferred error]', err);
+          });
+        }, 1200);
+      }
+
+      let activeHydrationUid = null;
+      let activeHydrationPromise = null;
+
+      async function hydrateFromFirebaseUser(user) {
+        if (!user || !user.uid || !user.emailVerified) return;
+        const uid = user.uid;
+        if (activeHydrationUid === uid && activeHydrationPromise) {
+          return activeHydrationPromise;
+        }
+        activeHydrationUid = uid;
+        activeHydrationPromise = (async () => {
+          const userPath = `users/${uid}`;
+          let cloudDoc = null;
+          try {
+            const snap = await getDoc(doc(fbDb, 'users', uid));
+            if (snap.exists()) cloudDoc = snap.data();
+          } catch (error) {
+            handleFirestoreError(error, OperationType.GET, userPath);
+          }
+
+          const fallbackName = String(user.displayName || 'Explorer').trim().slice(0, 18) || 'Explorer';
+          let needsCloudWrite = false;
+          if (cloudDoc) {
+            const { uid: _u, createdAt: _c, updatedAt: _up, ...cleanCloud } = cloudDoc;
+            const hasLocalProgress = !saveData.isSignedIn && ((Number(saveData.unlockedLevel) || 0) > (Number(cleanCloud.unlockedLevel) || 0) || Object.keys(saveData.completedLevels || {}).length > 0);
+            const mergedUnlocked = Math.max(
+              Number(cleanCloud.unlockedLevel) || 0,
+              !saveData.isSignedIn ? Number(saveData.unlockedLevel) || 0 : 0
+            );
+            const mergedCompleted = !saveData.isSignedIn
+              ? { ...(saveData.completedLevels || {}), ...(cleanCloud.completedLevels || {}) }
+              : (cleanCloud.completedLevels || {});
+            saveData = {
+              ...createDefaultSave(),
+              ...cleanCloud,
+              lang: saveData.lang || cleanCloud.lang || 'en',
+              profileId: uid,
+              playerName: String(cleanCloud.playerName || fallbackName).trim().slice(0, 18) || fallbackName,
+              email: user.email || cleanCloud.email || '',
+              phone: '',
+              authProvider: 'google',
+              isSignedIn: true,
+              unlockedLevel: Math.min(99, Math.max(0, mergedUnlocked)),
+              completedLevels: mergedCompleted,
+            };
+            needsCloudWrite = hasLocalProgress;
+          } else {
+            saveData = buildNewAccountSave({
+              profileId: uid,
+              playerName: fallbackName,
+              email: user.email || '',
+              phone: '',
+              authProvider: 'google',
+            });
+            needsCloudWrite = true;
+          }
+
+          saveUserData({ skipCloud: true });
+          if (needsCloudWrite) {
+            await syncCloudSaveNow();
+          } else {
+            const userPayload = sanitizeSaveForFirestore(saveData, user);
+            const snap = computePlayerStatsSnapshot(saveData);
+            const lbPayload = {
+              playerName: userPayload.playerName,
+              realmIdx: Math.min(6, Math.max(0, Math.floor(Number(snap.realmIdx) || 0))),
+              level: Math.min(100, Math.max(1, Math.floor(Number(snap.level) || 1))),
+              perfectStars: Math.min(100, Math.max(0, Math.floor(Number(snap.perfectStars) || 0))),
+              bestTime: Math.min(360000, Math.max(0, Number(snap.bestTime) || 0)),
+              score: Math.min(100000000, Math.max(0, Math.floor(Number(snap.score) || 0))),
+            };
+            lastCloudHash = JSON.stringify({ userPayload, lbPayload });
+          }
+
+          applyLanguage();
+          syncAccountUI();
+          syncWalletUI();
+          if (currentState === GameState.ACCOUNT) setActiveAccountTab('profile');
+
+          if (unsubLeaderboard) {
+            unsubLeaderboard();
+            unsubLeaderboard = null;
+          }
+          const lbQuery = query(
+            collection(fbDb, 'leaderboard'),
+            where('score', '>=', 0),
+            orderBy('score', 'desc'),
+            limit(25)
+          );
+          unsubLeaderboard = onSnapshot(
+            lbQuery,
+            (snapshot) => {
+              cloudLeaderboardEntries = snapshot.docs.map((d) => d.data());
+              if (currentState === GameState.REWARDS && typeof renderLeaderboard === 'function') {
+                renderLeaderboard();
+              }
+            },
+            (error) => {
+              handleFirestoreError(error, OperationType.LIST, 'leaderboard');
+            }
+          );
+        })();
+        try {
+          await activeHydrationPromise;
+        } finally {
+          if (activeHydrationUid === uid) {
+            activeHydrationUid = null;
+            activeHydrationPromise = null;
+          }
+        }
+      }
+
+      onAuthStateChanged(fbAuth, (user) => {
+        fbAuthReady = true;
+        fbCurrentUser = user || null;
+        if (!user) {
+          cloudLeaderboardEntries = [];
+          if (unsubLeaderboard) {
+            unsubLeaderboard();
+            unsubLeaderboard = null;
+          }
+          return;
+        }
+        if (user.emailVerified) {
+          void hydrateFromFirebaseUser(user).catch((err) => {
+            console.warn('[Firebase hydrate error]', err);
+          });
+        }
+      });
+
+      function saveUserData(opts = {}) {
         try {
           localStorage.setItem(SAVE_KEY, JSON.stringify(saveData));
           syncLocalLeaderboardProfile();
@@ -3753,6 +4105,7 @@
           if (lIdx >= 0) list[lIdx] = rec;
           else list.push(rec);
           localStorage.setItem(PROFILES_DIR_KEY, JSON.stringify(list));
+          if (!opts.skipCloud) scheduleCloudSync();
         } catch (e) {
           console.error('[saveUserData error]', e);
         }
@@ -4068,8 +4421,37 @@
         return true;
       }
 
-      function loginWithSocialProvider(provider) {
+      async function loginWithSocialProvider(provider) {
         const isEs = saveData.lang === 'es';
+        if (provider === 'google') {
+          try {
+            const result = await signInWithPopup(fbAuth, fbGoogleProvider);
+            if (result && result.user) {
+              await hydrateFromFirebaseUser(result.user);
+              setActiveAccountTab('profile');
+              showToast(
+                isEs
+                  ? `¡Conectado con Google como ${saveData.playerName}!`
+                  : `Connected with Google as ${saveData.playerName}!`,
+                '#4ade80'
+              );
+              return true;
+            }
+          } catch (err) {
+            const code = err?.code || '';
+            if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+              showToast(isEs ? 'Inicio con Google cancelado' : 'Google sign-in cancelled', '#fbbf24');
+              return false;
+            }
+            console.error('[Google Sign-In error]', err);
+            showToast(
+              isEs ? 'Error al conectar con Google. Reintenta.' : 'Google sign-in failed. Please try again.',
+              '#ef4444'
+            );
+            return false;
+          }
+        }
+
         const provTitle = provider === 'google' ? 'Google' : provider === 'facebook' ? 'Facebook' : 'Apple';
         const pName = isEs ? ('Jugador ' + provTitle) : (provTitle + ' Player');
         const pEmail = `player.${provider}@${provider === 'apple' ? 'icloud.com' : provider === 'google' ? 'gmail.com' : 'facebook.com'}`;
@@ -4290,7 +4672,7 @@
         setTxt('lbl-acc-quick', 'or quick sign in with', 'o acceso rápido con');
         setTxt('lbl-btn-google', 'Continue with Google', 'Continuar con Google');
         setTxt('lbl-btn-quick-guest', '🎮 Guest', '🎮 Invitado');
-        setTxt('lbl-acc-social-note', '* Progress, coins, and achievements are saved locally per account.', '* Tu progreso, monedas y logros se guardan localmente por cuenta.');
+        setTxt('lbl-acc-social-note', '* Progress, coins, and achievements sync to Cloud Firestore when signed in with Google.', '* Tu progreso, monedas y logros se sincronizan en Cloud Firestore al iniciar con Google.');
       }
 
       function renderAccountModal() {
@@ -13475,17 +13857,31 @@
 
       const btnSwitchLogout = document.getElementById('btn-acc-switch-logout');
       if (btnSwitchLogout) {
-        btnSwitchLogout.addEventListener('click', () => {
+        btnSwitchLogout.addEventListener('click', async () => {
           audio.unlock();
+          if (fbAuth.currentUser) {
+            try {
+              await signOut(fbAuth);
+            } catch (err) {
+              console.warn('[Firebase signOut]', err);
+            }
+          }
+          if (unsubLeaderboard) {
+            unsubLeaderboard();
+            unsubLeaderboard = null;
+          }
+          cloudLeaderboardEntries = [];
+          lastCloudHash = '';
           saveData.isSignedIn = false;
           saveData.playerName = saveData.lang === 'es' ? 'Explorador' : 'Explorer';
           saveData.email = '';
           saveData.phone = '';
           saveData.authProvider = '';
+          saveData.profileId = 'player_main';
           pendingSmsAuth = { phone: '', displayPhone: '', code: '', nickname: '' };
           const verifyBox = document.getElementById('acc-sms-verify-box');
           if (verifyBox) verifyBox.style.display = 'none';
-          saveUserData();
+          saveUserData({ skipCloud: true });
           syncAccountUI();
           setActiveAccountTab('phone');
           showToast(saveData.lang === 'es' ? 'Sesión cerrada' : 'Signed out', '#38bdf8');
