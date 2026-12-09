@@ -2,7 +2,7 @@
   "entities": {
     "UserSave": {
       "title": "UserSave",
-      "description": "Private authenticated player profile, wallet, cosmetic unlocks, upgrades, and level progression saved in Firestore.",
+      "description": "Private authenticated player profile, wallet, cosmetic unlocks, upgrades, friend code, and level progression saved in Firestore.",
       "type": "object",
       "properties": {
         "uid": {
@@ -17,6 +17,13 @@
           "minLength": 1,
           "maxLength": 18,
           "description": "Player display name shown in profile and leaderboard."
+        },
+        "friendCode": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 8,
+          "pattern": "^#[A-Z0-9]{6}$",
+          "description": "Unique 6-character friend code starting with #."
         },
         "email": {
           "type": "string",
@@ -117,6 +124,7 @@
       "required": [
         "uid",
         "playerName",
+        "friendCode",
         "email",
         "authProvider",
         "lang",
@@ -159,6 +167,13 @@
           "maxLength": 18,
           "description": "Public display nickname."
         },
+        "friendCode": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 8,
+          "pattern": "^#[A-Z0-9]{6}$",
+          "description": "Unique 6-character friend code."
+        },
         "realmIdx": {
           "type": "integer",
           "description": "Current biome index (0-6)."
@@ -193,6 +208,7 @@
       "required": [
         "uid",
         "playerName",
+        "friendCode",
         "realmIdx",
         "level",
         "perfectStars",
@@ -201,6 +217,41 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Friendship relationship connecting two players.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "senderUid": { "type": "string", "maxLength": 128 },
+        "recipientUid": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 18 },
+        "recipientName": { "type": "string", "maxLength": 18 },
+        "status": { "type": "string", "enum": ["pending", "accepted"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "senderUid", "recipientUid", "status", "createdAt"]
+    },
+    "MultiplayerRoom": {
+      "title": "MultiplayerRoom",
+      "description": "Real-time multiplayer room for cooperative or competitive races.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "maxLength": 128 },
+        "roomCode": { "type": "string", "maxLength": 8 },
+        "hostUid": { "type": "string", "maxLength": 128 },
+        "hostName": { "type": "string", "maxLength": 18 },
+        "guestUid": { "type": "string", "maxLength": 128 },
+        "guestName": { "type": "string", "maxLength": 18 },
+        "status": { "type": "string", "enum": ["waiting", "playing", "finished"] },
+        "levelIdx": { "type": "integer" },
+        "hostState": { "type": "object" },
+        "guestState": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "roomCode", "hostUid", "hostName", "status", "levelIdx", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -215,6 +266,18 @@
         "$ref": "#/entities/LeaderboardEntry"
       },
       "description": "Publicly readable competitive leaderboard entries stripped of private PII."
+    },
+    "/friendships/{friendshipId}": {
+      "schema": {
+        "$ref": "#/entities/Friendship"
+      },
+      "description": "Friend requests and friendships between players."
+    },
+    "/multiplayerRooms/{roomId}": {
+      "schema": {
+        "$ref": "#/entities/MultiplayerRoom"
+      },
+      "description": "Real-time multiplayer race rooms."
     }
   }
 }

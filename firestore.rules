@@ -111,17 +111,16 @@ service cloud.firestore {
         && m.champion is bool;
     }
 
-    // Pillar 2: Standalone UserSave Validation Blueprint (no existing() / diff())
     function isValidUserSave(data, userId) {
       return data.keys().hasAll([
-          'uid', 'playerName', 'email', 'authProvider', 'lang', 'voiceEnabled',
+          'uid', 'playerName', 'friendCode', 'email', 'authProvider', 'lang', 'voiceEnabled',
           'wallet', 'tickets', 'unlockedLevel', 'invitedCount', 'shareBonusClaimed',
           'lastLeaderboardRank', 'dailyAds', 'unlocked', 'equipped', 'upgrades',
           'stats', 'completedLevels', 'claimedAchievements', 'claimedPerfectionMilestones',
           'claimedRealmRecords', 'redeemedHistory', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'playerName', 'email', 'authProvider', 'lang', 'voiceEnabled',
+          'uid', 'playerName', 'friendCode', 'email', 'authProvider', 'lang', 'voiceEnabled',
           'wallet', 'tickets', 'unlockedLevel', 'invitedCount', 'shareBonusClaimed',
           'lastLeaderboardRank', 'dailyAds', 'unlocked', 'equipped', 'upgrades',
           'stats', 'completedLevels', 'claimedAchievements', 'claimedPerfectionMilestones',
@@ -131,6 +130,7 @@ service cloud.firestore {
         && data.uid == request.auth.uid
         && data.uid == userId
         && data.playerName is string && data.playerName.size() >= 1 && data.playerName.size() <= 18
+        && data.friendCode is string && data.friendCode.size() >= 7 && data.friendCode.size() <= 8 && data.friendCode.matches('^#[A-Z0-9]{6}$')
         && data.email is string && data.email.size() <= 160
         && data.authProvider is string && data.authProvider.size() <= 32 && data.authProvider == 'google'
         && data.lang is string && data.lang.size() <= 4 && (data.lang in ['en', 'es'])
@@ -155,20 +155,20 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    // Pillar 2: Standalone LeaderboardEntry Validation Blueprint
     function isValidLeaderboardEntry(data, userId) {
       return data.keys().hasAll([
-          'uid', 'playerName', 'realmIdx', 'level', 'perfectStars',
+          'uid', 'playerName', 'friendCode', 'realmIdx', 'level', 'perfectStars',
           'bestTime', 'score', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'playerName', 'realmIdx', 'level', 'perfectStars',
+          'uid', 'playerName', 'friendCode', 'realmIdx', 'level', 'perfectStars',
           'bestTime', 'score', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.uid == request.auth.uid
         && data.uid == userId
         && data.playerName is string && data.playerName.size() >= 1 && data.playerName.size() <= 18
+        && data.friendCode is string && data.friendCode.size() >= 7 && data.friendCode.size() <= 8 && data.friendCode.matches('^#[A-Z0-9]{6}$')
         && data.realmIdx is int && data.realmIdx >= 0 && data.realmIdx <= 6
         && data.level is int && data.level >= 1 && data.level <= 100
         && data.perfectStars is int && data.perfectStars >= 0 && data.perfectStars <= 100
@@ -178,10 +178,38 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidFriendship(data) {
+      return data.keys().hasAll(['id', 'senderUid', 'recipientUid', 'senderName', 'recipientName', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'senderUid', 'recipientUid', 'senderName', 'recipientName', 'status', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.senderUid)
+        && isValidId(data.recipientUid)
+        && data.senderUid == request.auth.uid
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 18
+        && data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 18
+        && (data.status in ['pending', 'accepted'])
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMultiplayerRoom(data) {
+      return data.keys().hasAll(['roomId', 'roomCode', 'hostUid', 'hostName', 'guestUid', 'guestName', 'status', 'levelIdx', 'hostState', 'guestState', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['roomId', 'roomCode', 'hostUid', 'hostName', 'guestUid', 'guestName', 'status', 'levelIdx', 'hostState', 'guestState', 'createdAt', 'updatedAt'])
+        && isValidId(data.roomId)
+        && data.roomCode is string && data.roomCode.size() >= 4 && data.roomCode.size() <= 8
+        && isValidId(data.hostUid)
+        && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 18
+        && (data.guestUid is string || data.guestUid == null)
+        && (data.guestName is string || data.guestName == null)
+        && (data.status in ['waiting', 'playing', 'finished'])
+        && data.levelIdx is int && data.levelIdx >= 0 && data.levelIdx <= 99
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // /users/{userId}: Owner-only Private Profile & Cloud Save (PII isolated)
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
-      allow list: if false;
+      allow list: if isSignedIn(); // Allow searching users by friendCode or username for friend requests
 
       allow create: if isValidId(userId)
         && isOwner(userId)
@@ -196,16 +224,14 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action: Cloud Progress & Profile Sync
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'playerName', 'email', 'lang', 'voiceEnabled', 'wallet', 'tickets',
+            'playerName', 'friendCode', 'email', 'lang', 'voiceEnabled', 'wallet', 'tickets',
             'unlockedLevel', 'invitedCount', 'shareBonusClaimed', 'lastLeaderboardRank',
             'dailyAds', 'unlocked', 'equipped', 'upgrades', 'stats', 'completedLevels',
             'claimedAchievements', 'claimedPerfectionMilestones', 'claimedRealmRecords',
             'redeemedHistory', 'updatedAt'
           ]) ||
-          // Action: Settings-Only Update
-          incoming().diff(existing()).affectedKeys().hasOnly(['playerName', 'lang', 'voiceEnabled', 'updatedAt'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['playerName', 'friendCode', 'lang', 'voiceEnabled', 'updatedAt'])
         );
 
       allow delete: if isValidId(userId) && isOwner(userId);
@@ -229,15 +255,38 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action: Score & Progression Sync
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'playerName', 'realmIdx', 'level', 'perfectStars', 'bestTime', 'score', 'updatedAt'
+            'playerName', 'friendCode', 'realmIdx', 'level', 'perfectStars', 'bestTime', 'score', 'updatedAt'
           ]) ||
-          // Action: Display Name Update
-          incoming().diff(existing()).affectedKeys().hasOnly(['playerName', 'updatedAt'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['playerName', 'friendCode', 'updatedAt'])
         );
 
       allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    // /friendships/{friendshipId}: Friend requests & relationships
+    match /friendships/{friendshipId} {
+      allow get, list: if isSignedIn() && (resource.data.senderUid == request.auth.uid || resource.data.recipientUid == request.auth.uid);
+      allow create: if isSignedIn() && isValidFriendship(incoming()) && incoming().senderUid == request.auth.uid && incoming().createdAt == request.time;
+      allow update: if isSignedIn() && (resource.data.senderUid == request.auth.uid || resource.data.recipientUid == request.auth.uid)
+        && incoming().senderUid == existing().senderUid
+        && incoming().recipientUid == existing().recipientUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'recipientName', 'senderName']);
+      allow delete: if isSignedIn() && (resource.data.senderUid == request.auth.uid || resource.data.recipientUid == request.auth.uid);
+    }
+
+    // /multiplayerRooms/{roomId}: Real-time multiplayer rooms
+    match /multiplayerRooms/{roomId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() && isValidMultiplayerRoom(incoming()) && (incoming().hostUid == request.auth.uid || incoming().guestUid == request.auth.uid) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && (resource.data.hostUid == request.auth.uid || resource.data.guestUid == request.auth.uid)
+        && incoming().roomId == existing().roomId
+        && incoming().roomCode == existing().roomCode
+        && incoming().hostUid == existing().hostUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isSignedIn() && (resource.data.hostUid == request.auth.uid || resource.data.guestUid == request.auth.uid);
     }
   }
 }

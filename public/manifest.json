@@ -1,0 +1,17 @@
+{
+  "name": "Island Dash: Starlight Archipelago",
+  "short_name": "Island Dash",
+  "description": "Run, spin, and jump across 5 vibrant realms and 100 sky trials to reclaim the shattered treasure from Dr. Vortex!",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#2ec4f1",
+  "theme_color": "#1dd3b0",
+  "orientation": "landscape",
+  "icons": [
+    {
+      "src": "/favicon.ico",
+      "sizes": "64x64 32x32 24x24 16x16",
+      "type": "image/x-icon"
+    }
+  ]
+}
